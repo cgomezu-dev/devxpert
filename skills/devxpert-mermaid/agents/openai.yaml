@@ -1,0 +1,4 @@
+interface:
+  display_name: "Devxpert Mermaid"
+  short_description: "Diagramas de arquitectura en HTML para Devxpert"
+  default_prompt: "Usa $devxpert-mermaid para documentar los componentes, la secuencia y las decisiones del flujo solicitado."

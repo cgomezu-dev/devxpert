@@ -1,0 +1,8 @@
+/target/
+/work/
+/devxpert.log
+/devxpert-backlog.tsv
+.DS_Store
+.env
+.env.*
+!.env.example

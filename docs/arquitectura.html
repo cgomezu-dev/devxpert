@@ -1,0 +1,151 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Devxpert · Arquitectura de agentes</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;background:#f4f6fa;color:#162944;font:16px/1.55 system-ui;max-width:1120px;padding:4vw}header{background:#132541;color:white;padding:36px;border-radius:18px}header p{color:#cad8ec}small{font:700 13px monospace;color:#67e2c7;letter-spacing:2px}h1{font-size:clamp(27px,4vw,46px);letter-spacing:-.04em;margin:12px 0}nav{display:flex;gap:20px;flex-wrap:wrap}a{color:#9addff}section{margin:24px 0;background:white;border:1px solid #d9e1ef;border-radius:18px;padding:3vw}h2{margin:0;letter-spacing:-.03em}h2 b{color:#2166c4;font:18px monospace;margin-right:14px}p{color:#4d617c}figure{margin:24px 0;overflow:auto;background:#f7faff;border-radius:12px}figure svg{display:block;margin:auto;width:100%;min-width:705px}summary,button{cursor:pointer;color:#1459a1;font-weight:600}button{background:#ebf3ff;border:0;padding:10px 16px;border-radius:8px}pre{overflow:auto;padding:18px;color:#cde7ff;background:#142842;border-radius:10px}details{margin-top:14px}footer{font-size:14px;color:#546986}@media print{section{break-inside:avoid}button,details,nav{display:none}figure svg{min-width:0}}
+</style><header><small>DEVXPERT / RUST + EGUI</small><h1>De la mención al backlog</h1><p>El Team Lead coordina cuatro roles con respuestas simuladas. Sigue el recorrido de <strong>@qa revisa una vulnerabilidad crítica</strong> desde el chat hasta la resolución.</p>
+<nav><a href="#componentes">01 Componentes</a><a href="#secuencia">02 Secuencia</a><a href="#decision">03 Decisión</a></nav></header>
+<section id="componentes"><h2><b>01</b>Componentes y responsabilidades</h2><p>La interfaz usa AgentRuntime para elegir el modo de ejecución. Solo el adaptador de sesiones inicia procesos externos. Ambos modos producen tareas con el mismo formato.</p><figure><svg role="img" aria-label="Componentes y responsabilidades" viewBox="0 0 960 335" xmlns="http://www.w3.org/2000/svg"><defs><marker id="arr1" orient="auto" markerWidth="7" markerHeight="7" refX="6" refY="3"><path d="M0 0L6 3L0 6Z" fill="#506789"/></marker></defs>
+<path d="M225 100H282" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr1)"/>
+<path d="M125 126V245" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr1)"/>
+<path d="M225 271H282" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr1)"/>
+<path d="M478 271H540" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr1)"/>
+<path d="M380 126V245" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr1)"/>
+<path d="M478 100H510V52H540" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr1)"/>
+<path d="M510 100V159H540" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr1)"/>
+<path d="M736 159H756" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr1)"/>
+<path d="M854 185V245" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr1)"/>
+<rect x="29.0" y="74" width="196" height="52" rx="12" fill="#e6f0ff" stroke="#4780cb"/>
+<text text-anchor="middle" x="127" y="105" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">Chat y Kanban</text>
+<rect x="282.0" y="74" width="196" height="52" rx="12" fill="#f0ebff" stroke="#8563c9"/>
+<text text-anchor="middle" x="380" y="105" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">Orquestación</text>
+<rect x="29.0" y="245" width="196" height="52" rx="12" fill="#e6f0ff" stroke="#4780cb"/>
+<text text-anchor="middle" x="127" y="276" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">Estados y progreso</text>
+<rect x="282.0" y="245" width="196" height="52" rx="12" fill="#e6f0ff" stroke="#4780cb"/>
+<text text-anchor="middle" x="380" y="276" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">Task · TaskStatus</text>
+<rect x="540.0" y="245" width="196" height="52" rx="12" fill="#e5faf3" stroke="#14967d"/>
+<text text-anchor="middle" x="638" y="276" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">Backlog local TSV</text>
+<rect x="540.0" y="26" width="196" height="52" rx="12" fill="#e5faf3" stroke="#14967d"/>
+<text text-anchor="middle" x="638" y="57" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">Simulación local</text>
+<rect x="540.0" y="133" width="196" height="52" rx="12" fill="#f0ebff" stroke="#8563c9"/>
+<text text-anchor="middle" x="638" y="164" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">Sesiones tmux</text>
+<rect x="765.0" y="133" width="178" height="52" rx="12" fill="#f0ebff" stroke="#8563c9"/>
+<text text-anchor="middle" x="854" y="164" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">Team Lead</text>
+<rect x="765.0" y="245" width="178" height="52" rx="12" fill="#e5faf3" stroke="#14967d"/>
+<text text-anchor="middle" x="854" y="276" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">Especialistas</text>
+<text text-anchor="middle" x="378" y="56" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="14">AgentRuntime</text>
+</svg></figure><button>Renderizar con Mermaid</button> <span role="status"></span><details><summary>Ver fuente Mermaid</summary><pre>flowchart LR
+ UI[Chat y Kanban] --&gt; O[Orquestación]
+ O --&gt;|AgentRuntime| S[Simulación local]
+ O --&gt;|AgentRuntime| T[Sesiones tmux]
+ T --&gt; L[Team Lead]
+ L --&gt; A[Backend, Infra y QA]
+ UI --&gt; E[Estados y progreso]
+ E --&gt; M[Task y TaskStatus]
+ O --&gt; M
+ M --&gt; B[Backlog local TSV]</pre></details></section>
+<section id="secuencia"><h2><b>02</b>Una revisión crítica</h2><p>Con tmux, Devxpert reutiliza una sesión por rol. Las solicitudes viajan por sockets Unix. El texto del chat nunca se interpreta como un comando de shell.</p><figure><svg role="img" aria-label="Una revisión crítica" viewBox="0 0 960 480" xmlns="http://www.w3.org/2000/svg"><defs><marker id="arr2" orient="auto" markerWidth="7" markerHeight="7" refX="6" refY="3"><path d="M0 0L6 3L0 6Z" fill="#506789"/></marker></defs>
+<path d="M100 72V456" stroke="#94a8c4" stroke-dasharray="5 4"/>
+<rect x="17.5" y="20" width="165" height="52" rx="12" fill="#e6f0ff" stroke="#4780cb"/>
+<text text-anchor="middle" x="100" y="51" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">Chat</text>
+<path d="M350 72V456" stroke="#94a8c4" stroke-dasharray="5 4"/>
+<rect x="267.5" y="20" width="165" height="52" rx="12" fill="#f0ebff" stroke="#8563c9"/>
+<text text-anchor="middle" x="350" y="51" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">Runtime</text>
+<path d="M610 72V456" stroke="#94a8c4" stroke-dasharray="5 4"/>
+<rect x="527.5" y="20" width="165" height="52" rx="12" fill="#f0ebff" stroke="#8563c9"/>
+<text text-anchor="middle" x="610" y="51" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">Team Lead</text>
+<path d="M860 72V456" stroke="#94a8c4" stroke-dasharray="5 4"/>
+<rect x="777.5" y="20" width="165" height="52" rx="12" fill="#f0ebff" stroke="#8563c9"/>
+<text text-anchor="middle" x="860" y="51" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">QA</text>
+<path d="M100 125H350" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr2)"/>
+<text text-anchor="middle" x="225.0" y="116" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="15">@qa revisión crítica</text>
+<path d="M350 177H610" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr2)"/>
+<text text-anchor="middle" x="480.0" y="168" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="15">Solicitar delegación</text>
+<path d="M610 229H350" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr2)"/>
+<text text-anchor="middle" x="480.0" y="220" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="15">Elegir QA</text>
+<path d="M350 281H860" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr2)"/>
+<text text-anchor="middle" x="605.0" y="272" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="15">Crear o reactivar sesión y enviar solicitud</text>
+<path d="M860 333H350" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr2)"/>
+<text text-anchor="middle" x="605.0" y="324" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="15">Propuesta y motivo de bloqueo</text>
+<path d="M350 385H100" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr2)"/>
+<text text-anchor="middle" x="225.0" y="376" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="15">Tarea bloqueada</text>
+<rect x="103.0" y="409" width="240" height="52" rx="12" fill="#e5faf3" stroke="#14967d"/>
+<text text-anchor="middle" x="223" y="440" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">Guardar el backlog</text>
+<rect x="598.5" y="409" width="315" height="52" rx="12" fill="#ffefdf" stroke="#cc7329"/>
+<text text-anchor="middle" x="756" y="440" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">60 s sin solicitudes → pausa</text>
+</svg></figure><button>Renderizar con Mermaid</button> <span role="status"></span><details><summary>Ver fuente Mermaid</summary><pre>sequenceDiagram
+ participant C as Chat
+ participant R as Runtime
+ participant L as Team Lead
+ participant Q as QA
+ C-&gt;&gt;R: @qa revisión crítica
+ R-&gt;&gt;L: Solicitar delegación
+ L--&gt;&gt;R: Elegir QA
+ R-&gt;&gt;Q: Crear o reactivar sesión y enviar solicitud
+ Q--&gt;&gt;R: Propuesta y motivo de bloqueo
+ R--&gt;&gt;C: Tarea bloqueada
+ Note over C,R: Guardar el backlog
+ Note over L,Q: Tras 60 s sin solicitudes cada proceso espera sin temporizador</pre></details></section>
+<section id="decision"><h2><b>03</b>Asignación y desbloqueo</h2><p>Una mención válida tiene prioridad sobre las palabras clave. Sin menciones, el Team Lead puede elegir varios especialistas. Una mención desconocida devuelve un aviso y no crea tareas.</p><figure><svg role="img" aria-label="Asignación y desbloqueo" viewBox="0 0 960 550" xmlns="http://www.w3.org/2000/svg"><defs><marker id="arr3" orient="auto" markerWidth="7" markerHeight="7" refX="6" refY="3"><path d="M0 0L6 3L0 6Z" fill="#506789"/></marker></defs>
+<rect x="352.5" y="24" width="255" height="52" rx="12" fill="#f0ebff" stroke="#8563c9"/>
+<text text-anchor="middle" x="480" y="55" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">¿Hay mención válida?</text>
+<rect x="75.0" y="122" width="260" height="52" rx="12" fill="#e6f0ff" stroke="#4780cb"/>
+<text text-anchor="middle" x="205" y="153" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">Elegir por palabras clave</text>
+<rect x="625.0" y="122" width="260" height="52" rx="12" fill="#e6f0ff" stroke="#4780cb"/>
+<text text-anchor="middle" x="755" y="153" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">Usar los roles indicados</text>
+<rect x="354.0" y="219" width="252" height="52" rx="12" fill="#f0ebff" stroke="#8563c9"/>
+<text text-anchor="middle" x="480" y="250" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">¿QA detecta criticidad?</text>
+<rect x="100.0" y="315" width="210" height="52" rx="12" fill="#e6f0ff" stroke="#4780cb"/>
+<text text-anchor="middle" x="205" y="346" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">Backlog</text>
+<rect x="645.0" y="315" width="220" height="52" rx="12" fill="#ffefdf" stroke="#cc7329"/>
+<text text-anchor="middle" x="755" y="346" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">Blocked</text>
+<rect x="605.0" y="404" width="300" height="52" rx="12" fill="#ffefdf" stroke="#cc7329"/>
+<text text-anchor="middle" x="755" y="435" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">Team Lead registra resolución</text>
+<rect x="100.0" y="404" width="210" height="52" rx="12" fill="#e5faf3" stroke="#14967d"/>
+<text text-anchor="middle" x="205" y="435" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">In progress</text>
+<rect x="100.0" y="485" width="210" height="52" rx="12" fill="#e5faf3" stroke="#14967d"/>
+<text text-anchor="middle" x="205" y="516" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="16">Done</text>
+<path d="M353 50H205V122" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr3)"/>
+<path d="M608 50H755V122" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr3)"/>
+<path d="M205 174V245H354" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr3)"/>
+<path d="M755 174V245H606" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr3)"/>
+<path d="M480 271V294H205V315" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr3)"/>
+<path d="M480 294H755V315" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr3)"/>
+<path d="M755 367V404" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr3)"/>
+<path d="M605 430H310" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr3)"/>
+<path d="M205 367V404" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr3)"/>
+<path d="M205 456V485" fill="none" stroke="#506789" stroke-width="1.8" marker-end="url(#arr3)"/>
+<text text-anchor="middle" x="270" y="39" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="14">No</text>
+<text text-anchor="middle" x="690" y="39" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="14">Sí</text>
+<text text-anchor="middle" x="310" y="287" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="14">No</text>
+<text text-anchor="middle" x="645" y="287" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="14">Sí</text>
+<text text-anchor="middle" x="460" y="418" font-family="system-ui" fill="#182e4a" font-weight="550" font-size="14">Reanudar</text>
+</svg></figure><button>Renderizar con Mermaid</button> <span role="status"></span><details><summary>Ver fuente Mermaid</summary><pre>flowchart TD
+ M{¿Hay mención?} --&gt;|No| P[Elegir por palabras clave]
+ M --&gt;|Sí| V{¿Es válida?}
+ V --&gt;|No| X[Avisar sin crear tareas]
+ V --&gt;|Sí| A[Usar los roles indicados]
+ P --&gt; Q{¿QA detecta criticidad?}
+ A --&gt; Q
+ Q --&gt;|Sí| B[Blocked]
+ Q --&gt;|No| T[Backlog]
+ B --&gt; R[Team Lead registra resolución]
+ R --&gt; I[In progress]
+ T --&gt; I
+ I --&gt; D[Done]</pre></details></section>
+<footer>Las vistas SVG están incluidas en el archivo. El botón de cada diagrama carga Mermaid 11.4.1 desde jsDelivr. La simulación no realiza despliegues.</footer>
+<script>
+for(const [i,section] of [...document.querySelectorAll('section')].entries()){
+ const button=section.querySelector('button'),status=section.querySelector('span'),figure=section.querySelector('figure'),local=figure.innerHTML;
+ button.onclick=async()=>{
+ if(button.dataset.live){figure.innerHTML=local;delete button.dataset.live;button.textContent='Renderizar con Mermaid';return}
+ button.disabled=true;status.textContent='Cargando…';
+ try{
+ const {default:mermaid}=await import('https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs');
+ mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:'neutral',fontFamily:'system-ui'});
+ const {svg}=await mermaid.render('diagram'+i,section.querySelector('pre').textContent);
+ figure.innerHTML=svg;button.dataset.live='1';button.textContent='Mostrar vista local';status.textContent='';
+ }catch{status.textContent='Mermaid no disponible. Se conserva la vista local.'}
+ finally{button.disabled=false}
+ };
+}
+</script></html>
