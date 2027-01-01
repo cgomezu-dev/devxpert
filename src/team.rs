@@ -315,6 +315,7 @@ pub fn report(
         message,
         task_id: None,
         resolution: false,
+        recovery_suggestions: None,
     })
 }
 
