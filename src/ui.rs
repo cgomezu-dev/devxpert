@@ -37,6 +37,7 @@ struct ChatMessage {
     text: String,
     is_user: bool,
     recovery_card: bool,
+    recovery_suggestions: Option<crate::followup::RecoverySuggestions>,
 }
 
 struct Activity {
@@ -421,6 +422,10 @@ impl AgentTeamApp {
                 return;
             }
         };
+        let recovery_suggestions = outcome
+            .blocker
+            .as_deref()
+            .and_then(crate::followup::parse_recovery_suggestions);
         let Some(task) = self.tasks.iter_mut().find(|t| t.id == id) else {
             return;
         };
@@ -441,9 +446,11 @@ impl AgentTeamApp {
         }
         let final_message = if let Some(reason) = outcome.blocker {
             task.change(TaskStatus::Blocked, &reason);
-            format!(
-                "#{id} bloqueada · {reason}\nPropuesta: el especialista responsable debe resolver esta causa y registrar evidencia concreta; después QA vuelve a verificarla. Si falta una decisión externa, te presentaré la pregunta exacta."
-            )
+            let summary = recovery_suggestions
+                .as_ref()
+                .map(|plan| plan.summary.as_str())
+                .unwrap_or("Elige una instrucción para que el responsable continúe; QA revisará el resultado.");
+            format!("#{id} bloqueada · {reason}\n{summary}")
         } else {
             if task.status == TaskStatus::Blocked {
                 task.change(
@@ -476,6 +483,7 @@ impl AgentTeamApp {
         if blocked {
             if let Some(message) = self.chat.last_mut() {
                 message.recovery_card = true;
+                message.recovery_suggestions = recovery_suggestions;
             }
         }
     }
@@ -502,6 +510,7 @@ impl AgentTeamApp {
             text: text.clone(),
             is_user: true,
             recovery_card: false,
+            recovery_suggestions: None,
         });
         self.input.clear();
         if !self.codex {
@@ -871,22 +880,6 @@ impl AgentTeamApp {
                 self.models = Default::default();
                 return;
             }
-            Ok(orchestration::Response::Recover(id, choice)) => {
-                if thread.is_some_and(|target| target != id) {
-                    self.report(
-                        "Team Lead",
-                        "La opción apunta a otra tarea. No cambié el bloqueo.".into(),
-                    );
-                    return;
-                }
-                self.recovery = Some((id, choice));
-                match choice {
-                    RecoveryChoice::RerunQa => self.run_qa_check(id),
-                    RecoveryChoice::AttachEvidence => self.run_qa_check(id),
-                    RecoveryChoice::ResumeAgent => self.unblock_and_execute(id),
-                }
-                return;
-            }
             Ok(orchestration::Response::Manage(action)) => {
                 use crate::tasks::Action;
                 if let Action::Archive(id) | Action::Restore(id) = &action {
@@ -999,6 +992,7 @@ impl AgentTeamApp {
                     text: message,
                     is_user: false,
                     recovery_card,
+                    recovery_suggestions: answer.recovery_suggestions,
                     ..Default::default()
                 });
                 return;
@@ -2103,12 +2097,22 @@ mod tests {
         app.running = Some(102);
         app.finish_execution(Ok(crate::execution::Outcome {
             report: "Checks completed locally.".into(),
-            review: Some("Approved by QA.".into()),
-            blocker: Some("Missing independent evidence.".into()),
+            review: Some("QA found no independent execution evidence.".into()),
+            blocker: Some("BLOQUEO: Missing independent evidence.\nRESUMEN: QA necesita una salida de pruebas verificable.\nRECOMENDADA: Ejecuta cargo test y registra el resultado real.\nALTERNATIVA 1: Ejecuta cargo clippy y guarda la salida.\nALTERNATIVA 2: Añade una prueba de integración para la ruta afectada.".into()),
         }));
         assert_eq!(app.tasks[1].status, TaskStatus::Blocked);
         assert!(app.chat.last().unwrap().recovery_card);
         assert_eq!(app.chat.last().unwrap().task_id, Some(102));
+        assert_eq!(
+            app.chat
+                .last()
+                .unwrap()
+                .recovery_suggestions
+                .as_ref()
+                .unwrap()
+                .recommended,
+            "Ejecuta cargo test y registra el resultado real."
+        );
 
         app.running = Some(102);
         app.finish_execution(Ok(crate::execution::Outcome {
@@ -2144,13 +2148,25 @@ mod tests {
             crate::followup::Feedback {
                 author: Role::Lead,
                 task_id: Some(101),
-                message: "La tarea espera a que Backend documente las dependencias. Propuesta: terminar el borrador y luego QA revisa.".into(),
+                message: "Falta evidencia de pruebas para aprobar la tarea.".into(),
                 resolution: true,
+                recovery_suggestions: Some(crate::followup::RecoverySuggestions {
+                    summary: "Falta evidencia de pruebas para aprobar la tarea.".into(),
+                    recommended: "Ejecuta las pruebas locales y registra la salida.".into(),
+                    alternatives: [
+                        "Corrige primero cualquier error de formato.".into(),
+                        "Pide a QA una revisión enfocada en la ruta modificada.".into(),
+                    ],
+                }),
             },
         )));
         let message = app.chat.last().unwrap();
         assert_eq!(message.task_id, Some(101));
         assert!(message.recovery_card);
+        assert_eq!(
+            message.recovery_suggestions.as_ref().unwrap().recommended,
+            "Ejecuta las pruebas locales y registra la salida."
+        );
     }
 
     #[test]

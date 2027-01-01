@@ -379,47 +379,62 @@ impl AgentTeamApp {
                                                 );
                                                 ui.label(
                                                     RichText::new(
-                                                        "Elige el siguiente paso. El equipo conservará el contexto de esta tarea.",
+                                                        "Propuestas del equipo con el contexto de esta tarea. Elige una o escribe otra instrucción.",
                                                     )
                                                     .small()
                                                     .color(MUTED),
                                                 );
                                                 ui.add_space(5.);
-                                                ui.horizontal_wrapped(|ui| {
-                                                    let enabled = self.codex
-                                                        && !self.read_only
-                                                        && self.pending.is_none();
-                                                    if ui
-                                                        .add_enabled(
-                                                            enabled,
-                                                            egui::Button::new(
-                                                                "Recomendada · QA · Volver a verificar",
-                                                            ),
-                                                        )
-                                                        .clicked()
-                                                    {
-                                                        recovery_action = Some((
-                                                            task_id,
-                                                            RecoveryChoice::RerunQa,
-                                                            None,
-                                                        ));
+                                                let enabled = self.codex
+                                                    && !self.read_only
+                                                    && self.pending.is_none();
+                                                if let Some(plan) = &m.recovery_suggestions {
+                                                    for (label, instruction) in [
+                                                        ("✅ Recomendada", &plan.recommended),
+                                                        ("Alternativa 1", &plan.alternatives[0]),
+                                                        ("Alternativa 2", &plan.alternatives[1]),
+                                                    ] {
+                                                        ui.horizontal(|ui| {
+                                                            ui.vertical(|ui| {
+                                                                ui.label(
+                                                                    RichText::new(label)
+                                                                        .small()
+                                                                        .strong()
+                                                                        .color(if label.starts_with('✅') {
+                                                                            Color32::from_rgb(69, 195, 145)
+                                                                        } else {
+                                                                            MUTED
+                                                                        }),
+                                                                );
+                                                                ui.add(
+                                                                    egui::Label::new(
+                                                                        RichText::new(instruction)
+                                                                            .small()
+                                                                            .color(INK),
+                                                                    )
+                                                                    .wrap(),
+                                                                );
+                                                            });
+                                                            if ui
+                                                                .add_enabled(
+                                                                    enabled,
+                                                                    egui::Button::new("Elegir"),
+                                                                )
+                                                                .clicked()
+                                                            {
+                                                                recovery_action = Some((
+                                                                    task_id,
+                                                                    RecoveryChoice::ResumeAgent,
+                                                                    Some(instruction.clone()),
+                                                                ));
+                                                            }
+                                                        });
                                                     }
-                                                    if ui
-                                                        .add_enabled(
-                                                            enabled,
-                                                            egui::Button::new(
-                                                                "Aplicar propuesta del Lead",
-                                                            ),
-                                                        )
-                                                        .clicked()
-                                                    {
-                                                        recovery_action = Some((
-                                                            task_id,
-                                                            RecoveryChoice::ResumeAgent,
-                                                            Some(m.text.clone()),
-                                                        ));
-                                                    }
-                                                });
+                                                } else {
+                                                    ui.small(
+                                                        "La IA no generó opciones estructuradas. Puedes escribir una instrucción abajo o pedir al Lead que proponga pasos concretos.",
+                                                    );
+                                                }
                                                 ui.horizontal(|ui| {
                                                     ui.add(
                                                         egui::TextEdit::singleline(
@@ -480,6 +495,7 @@ impl AgentTeamApp {
                 RecoveryChoice::RerunQa => self.run_qa_check(task_id),
                 RecoveryChoice::ResumeAgent => {
                     if let Some(instruction) = instruction.filter(|text| !text.trim().is_empty()) {
+                        self.recovery = Some((task_id, RecoveryChoice::ResumeAgent));
                         self.unblock_with_instruction(task_id, &instruction);
                     } else {
                         self.unblock_and_execute(task_id);

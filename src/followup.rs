@@ -10,6 +10,79 @@ pub struct Feedback {
     pub message: String,
     pub task_id: Option<u32>,
     pub resolution: bool,
+    pub recovery_suggestions: Option<RecoverySuggestions>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecoverySuggestions {
+    pub summary: String,
+    pub recommended: String,
+    pub alternatives: [String; 2],
+}
+
+/// Parse the explicit recovery format requested from the model. This is a
+/// protocol parser, not intent detection: labels and their order are fixed.
+pub fn parse_recovery_suggestions(text: &str) -> Option<RecoverySuggestions> {
+    let mut summary = String::new();
+    let mut recommended = String::new();
+    let mut alternatives = [String::new(), String::new()];
+    let mut current = None;
+
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let (field, value) = match line.split_once(':') {
+            Some((field, value)) => (field.trim().to_ascii_uppercase(), value.trim()),
+            None => (String::new(), line),
+        };
+        let target = match field.as_str() {
+            "RESUMEN" => {
+                current = Some(0);
+                &mut summary
+            }
+            "RECOMENDADA" => {
+                current = Some(1);
+                &mut recommended
+            }
+            "ALTERNATIVA 1" => {
+                current = Some(2);
+                &mut alternatives[0]
+            }
+            "ALTERNATIVA 2" => {
+                current = Some(3);
+                &mut alternatives[1]
+            }
+            _ => match current {
+                Some(0) => &mut summary,
+                Some(1) => &mut recommended,
+                Some(2) => &mut alternatives[0],
+                Some(3) => &mut alternatives[1],
+                Some(_) => return None,
+                None => continue,
+            },
+        };
+        if !value.is_empty() {
+            if !target.is_empty() {
+                target.push(' ');
+            }
+            target.push_str(value);
+        }
+    }
+
+    if [
+        summary.as_str(),
+        recommended.as_str(),
+        alternatives[0].as_str(),
+        alternatives[1].as_str(),
+    ]
+    .iter()
+    .any(|value| value.trim().is_empty())
+    {
+        return None;
+    }
+    Some(RecoverySuggestions {
+        summary,
+        recommended,
+        alternatives,
+    })
 }
 pub(crate) fn normalized(text: &str) -> String {
     text.split_whitespace()
@@ -178,6 +251,7 @@ pub fn lookup(
             message,
             task_id,
             resolution: false,
+            recovery_suggestions: None,
         }))
     };
     let words: Vec<_> = query.split_whitespace().collect();
@@ -280,6 +354,20 @@ fn describe(t: &Task) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn parses_ai_recovery_plan_in_priority_order() {
+        let plan = parse_recovery_suggestions(
+            "BLOQUEO: QA no encontró evidencia.\nInforme comprobado.\nRESUMEN: La verificación no encontró evidencia.\nRECOMENDADA: Ejecuta cargo test y adjunta la salida.\nALTERNATIVA 1: Revisa el log de compilación y corrige el primer error.\nALTERNATIVA 2: Pide a QA una verificación enfocada en la ruta afectada.",
+        )
+        .unwrap();
+        assert_eq!(plan.recommended, "Ejecuta cargo test y adjunta la salida.");
+        assert_eq!(
+            plan.alternatives[0],
+            "Revisa el log de compilación y corrige el primer error."
+        );
+        assert!(parse_recovery_suggestions("RESUMEN: Solo hay una opción.").is_none());
+    }
+
     #[test]
     fn distinguishes_requests_from_questions() {
         for q in [

@@ -191,7 +191,6 @@ pub enum Destination {
 }
 pub enum Response {
     Execute(u32, String, [crate::codex::Model; 4]),
-    Recover(u32, crate::ui::RecoveryChoice),
     Manage(crate::tasks::Action),
     Focus(Option<u32>),
     Executed(Result<crate::execution::Outcome, String>),
@@ -243,26 +242,24 @@ pub fn converse(
         if let Some(command) = marker.strip_prefix("DEVXPERT ") {
             let invalid = "Acción de IA ambigua o inválida. No cambié el tablero.";
             let (verb, arg) = command.split_once(' ').ok_or(invalid)?;
-            if verb == "RECOVER_QA" || verb == "RECOVER_AGENT" {
-                if !body.is_empty() || !single {
-                    return Err(invalid.into());
-                }
-                let id = arg.parse().map_err(|_| invalid)?;
-                return Ok(Response::Recover(
-                    id,
-                    if verb == "RECOVER_QA" {
-                        crate::ui::RecoveryChoice::RerunQa
-                    } else {
-                        crate::ui::RecoveryChoice::ResumeAgent
-                    },
-                ));
-            }
             if (verb == "ANSWER" || verb == "RESOLVE") && !body.trim().is_empty() {
+                let resolution = verb == "RESOLVE";
+                let recovery_suggestions = if resolution {
+                    Some(crate::followup::parse_recovery_suggestions(body).ok_or(
+                        "La propuesta de resolución de IA no incluyó las tres acciones requeridas.",
+                    )?)
+                } else {
+                    None
+                };
+                let message = recovery_suggestions
+                    .as_ref()
+                    .map_or_else(|| body.trim().to_owned(), |plan| plan.summary.clone());
                 replies.push(crate::followup::Feedback {
                     author: agent,
-                    message: body.trim().into(),
+                    message,
                     task_id: Some(arg.parse().map_err(|_| invalid)?),
-                    resolution: verb == "RESOLVE",
+                    resolution,
+                    recovery_suggestions,
                 });
                 continue;
             }
@@ -322,6 +319,7 @@ pub fn converse(
             message: result,
             task_id: None,
             resolution: false,
+            recovery_suggestions: None,
         });
     }
     Ok(Response::Conversation(replies))
@@ -356,9 +354,14 @@ mod protocol_tests {
             Ok(Response::Execute(110, _, _))
         ));
         assert!(matches!(
-            ask("DEVXPERT RESOLVE 101\nTermina el borrador y pide a QA que vuelva a revisar."),
+            ask("DEVXPERT RESOLVE 101\nRESUMEN: Falta evidencia de pruebas.\nRECOMENDADA: Ejecuta la suite y registra la salida.\nALTERNATIVA 1: Revisa y corrige los errores de formato.\nALTERNATIVA 2: Pide a QA una revisión enfocada."),
             Ok(Response::Conversation(replies))
-                if replies.len() == 1 && replies[0].resolution && replies[0].task_id == Some(101)
+                if replies.len() == 1
+                    && replies[0].resolution
+                    && replies[0].task_id == Some(101)
+                    && replies[0].recovery_suggestions.as_ref().is_some_and(|plan| {
+                        plan.recommended == "Ejecuta la suite y registra la salida."
+                    })
         ));
         assert!(matches!(
             ask("DEVXPERT CREATE backend 105\nPlan"),
