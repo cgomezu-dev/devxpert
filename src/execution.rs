@@ -87,7 +87,7 @@ pub fn verify_task(
         return Err("La verificación directa solo aplica a tareas bloqueadas.".into());
     }
     let request = format!(
-        "Verifica la tarea #{} de la épica #{}. Ejecuta las pruebas y comprobaciones locales pertinentes. Devuelve APROBADO solo si pasan; de lo contrario BLOQUEO con el comando y error real. No confíes en README como evidencia.",
+        "Verifica la tarea #{} de la épica #{} usando su descripción, subtareas e historial disponibles. Ejecuta las pruebas y comprobaciones locales pertinentes. Marca cada comprobación confirmada como exitosa con ✅. Si un comando es inconcluso, no lo declares fallo: revisa si es adecuado para la aplicación y prueba una alternativa segura. Si no puedes concluir, la primera parte de BLOQUEO debe ser la acción concreta recomendada y quién debe hacerla; termina con una pregunta única solo si necesitas una decisión o dato que no aparece en el contexto. No pidas criterios ya registrados en la tarea o épica. Devuelve APROBADO solo si pasan los criterios aplicables; de lo contrario BLOQUEO con el comando, error real y siguiente paso recomendado. No confíes en README como evidencia.",
         task.id, epic.id
     );
     let report =

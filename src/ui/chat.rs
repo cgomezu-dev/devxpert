@@ -96,6 +96,8 @@ impl AgentTeamApp {
         let input_id = egui::Id::new("chat-input");
         let mut send = false;
         let mut reply = None;
+        let mut recovery_action: Option<(u32, RecoveryChoice, Option<String>)> = None;
+        let mut recovery_instruction = self.recovery_instruction.clone();
         egui::TopBottomPanel::bottom("composer")
             .resizable(false)
             .show_separator_line(false)
@@ -192,13 +194,35 @@ impl AgentTeamApp {
                                     for role in roles {
                                         ui.push_id(role.tag(), |ui| {
                                             let model = &mut self.models[role as usize];
+                                            let recommended = Model::suggested(role, &self.input);
                                             ui.small(format!("@{}", role.tag()));
-                                            ui.selectable_value(model, Model::Luna, "6 Luna");
-                                            ui.selectable_value(model, Model::Sol, "6.2 Sol");
-                                            if Model::suggested(role, &self.input) == Model::Sol
-                                                && *model == Model::Luna
-                                            {
-                                                ui.small("Sol sugerido · mayor consumo");
+                                            match recommended {
+                                                Model::Luna => {
+                                                    ui.selectable_value(
+                                                        model,
+                                                        Model::Luna,
+                                                        "6 Luna",
+                                                    );
+                                                    ui.small("← Recomendada · menor consumo");
+                                                    ui.selectable_value(
+                                                        model,
+                                                        Model::Sol,
+                                                        "6.2 Sol",
+                                                    );
+                                                }
+                                                Model::Sol => {
+                                                    ui.selectable_value(
+                                                        model,
+                                                        Model::Sol,
+                                                        "6.2 Sol",
+                                                    );
+                                                    ui.small("← Recomendada · mayor consumo");
+                                                    ui.selectable_value(
+                                                        model,
+                                                        Model::Luna,
+                                                        "6 Luna",
+                                                    );
+                                                }
                                             }
                                         });
                                     }
@@ -338,6 +362,100 @@ impl AgentTeamApp {
                                         copy(ui, &m.text);
                                     },
                                 );
+                                if m.recovery_card {
+                                    if let Some(task_id) = m.task_id {
+                                        egui::Frame::group(ui.style())
+                                            .fill(Color32::from_rgb(36, 42, 56))
+                                            .rounding(10.)
+                                            .inner_margin(10.)
+                                            .show(ui, |ui| {
+                                                ui.set_width(ui.available_width());
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "Resolver tarea #{task_id}"
+                                                    ))
+                                                    .strong()
+                                                    .color(INK),
+                                                );
+                                                ui.label(
+                                                    RichText::new(
+                                                        "Elige el siguiente paso. El equipo conservará el contexto de esta tarea.",
+                                                    )
+                                                    .small()
+                                                    .color(MUTED),
+                                                );
+                                                ui.add_space(5.);
+                                                ui.horizontal_wrapped(|ui| {
+                                                    let enabled = self.codex
+                                                        && !self.read_only
+                                                        && self.pending.is_none();
+                                                    if ui
+                                                        .add_enabled(
+                                                            enabled,
+                                                            egui::Button::new(
+                                                                "Recomendada · QA · Volver a verificar",
+                                                            ),
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        recovery_action = Some((
+                                                            task_id,
+                                                            RecoveryChoice::RerunQa,
+                                                            None,
+                                                        ));
+                                                    }
+                                                    if ui
+                                                        .add_enabled(
+                                                            enabled,
+                                                            egui::Button::new(
+                                                                "Aplicar propuesta del Lead",
+                                                            ),
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        recovery_action = Some((
+                                                            task_id,
+                                                            RecoveryChoice::ResumeAgent,
+                                                            Some(m.text.clone()),
+                                                        ));
+                                                    }
+                                                });
+                                                ui.horizontal(|ui| {
+                                                    ui.add(
+                                                        egui::TextEdit::singleline(
+                                                            &mut recovery_instruction,
+                                                        )
+                                                        .desired_width(ui.available_width() - 90.)
+                                                        .hint_text(
+                                                            "Otra instrucción para resolver esta tarea…",
+                                                        ),
+                                                    );
+                                                    let enabled = self.codex
+                                                        && !self.read_only
+                                                        && self.pending.is_none()
+                                                        && !recovery_instruction.trim().is_empty();
+                                                    if ui
+                                                        .add_enabled(
+                                                            enabled,
+                                                            egui::Button::new("Enviar instrucción"),
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        recovery_action = Some((
+                                                            task_id,
+                                                            RecoveryChoice::ResumeAgent,
+                                                            Some(recovery_instruction.clone()),
+                                                        ));
+                                                    }
+                                                });
+                                                if !self.codex || self.read_only {
+                                                    ui.small(
+                                                        "Activa Codex y la edición del workspace para ejecutar una opción.",
+                                                    );
+                                                }
+                                            });
+                                    }
+                                }
                                 ui.add_space(8.);
                             });
                         }
@@ -355,6 +473,21 @@ impl AgentTeamApp {
             });
         if reply.is_some() {
             self.replying = reply;
+        }
+        self.recovery_instruction = recovery_instruction;
+        if let Some((task_id, choice, instruction)) = recovery_action {
+            match choice {
+                RecoveryChoice::RerunQa => self.run_qa_check(task_id),
+                RecoveryChoice::ResumeAgent => {
+                    if let Some(instruction) = instruction.filter(|text| !text.trim().is_empty()) {
+                        self.unblock_with_instruction(task_id, &instruction);
+                    } else {
+                        self.unblock_and_execute(task_id);
+                    }
+                    self.recovery_instruction.clear();
+                }
+                RecoveryChoice::AttachEvidence => self.run_qa_check(task_id),
+            }
         }
     }
 }

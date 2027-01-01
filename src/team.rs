@@ -125,6 +125,8 @@ pub fn classify(text: &str) -> Option<Report> {
             "archivadas",
             "asignaciones",
             "archivados",
+            "epicas",
+            "epica",
             "bloqueado",
             "bloqueada",
             "pendiente",
@@ -312,6 +314,7 @@ pub fn report(
         author,
         message,
         task_id: None,
+        resolution: false,
     })
 }
 
@@ -328,7 +331,15 @@ pub fn snapshot(
         .split_whitespace()
         .filter_map(|w| w.parse().ok())
         .collect();
-    let mut data=format!("Kanban actual: {} tareas, {} archivadas aparte. Equipo: @lead coordina, @backend Rust/Java/Go, @infra nube, @qa calidad y seguridad.",tasks.len(),archived.len());
+    let next_id = tasks
+        .iter()
+        .chain(archived)
+        .map(|task| task.id)
+        .max()
+        .unwrap_or(100)
+        .saturating_add(1);
+    let roots = tasks.iter().filter(|task| task.parent.is_none()).count();
+    let mut data=format!("Kanban actual: {} tareas activas, {} épicas raíz (parent=None), {} subtareas, {} tareas archivadas. En este dominio, todo elemento sin padre es una épica y cada elemento con parent=ID es una subtarea de esa épica. Próximo ID disponible: #{next_id}. Equipo: @lead coordina, @backend Rust/Java/Go, @infra nube, @qa calidad y seguridad.",tasks.len(),roots,tasks.len()-roots,archived.len());
 
     for (t, old) in tasks
         .iter()
@@ -337,7 +348,18 @@ pub fn snapshot(
     {
         let focus = ids.contains(&t.id) || selected == Some(t.id);
 
-        let _ = write!(data, "\n{}{}", if old { "ARCHIVADA " } else { "" }, line(t));
+        let kind = if t.parent.is_none() {
+            "ÉPICA "
+        } else {
+            "SUBTAREA "
+        };
+        let _ = write!(
+            data,
+            "\n{}{}{}",
+            if old { "ARCHIVADA " } else { "" },
+            kind,
+            line(t)
+        );
         if focus || !old {
             let limit = if focus { 1600 } else { 220 };
             let _ = write!(

@@ -257,11 +257,12 @@ pub fn converse(
                     },
                 ));
             }
-            if verb == "ANSWER" && !body.trim().is_empty() {
+            if (verb == "ANSWER" || verb == "RESOLVE") && !body.trim().is_empty() {
                 replies.push(crate::followup::Feedback {
                     author: agent,
                     message: body.trim().into(),
                     task_id: Some(arg.parse().map_err(|_| invalid)?),
+                    resolution: verb == "RESOLVE",
                 });
                 continue;
             }
@@ -320,6 +321,7 @@ pub fn converse(
             author: agent,
             message: result,
             task_id: None,
+            resolution: false,
         });
     }
     Ok(Response::Conversation(replies))
@@ -352,6 +354,11 @@ mod protocol_tests {
         assert!(matches!(
             ask("DEVXPERT EXECUTE 110"),
             Ok(Response::Execute(110, _, _))
+        ));
+        assert!(matches!(
+            ask("DEVXPERT RESOLVE 101\nTermina el borrador y pide a QA que vuelva a revisar."),
+            Ok(Response::Conversation(replies))
+                if replies.len() == 1 && replies[0].resolution && replies[0].task_id == Some(101)
         ));
         assert!(matches!(
             ask("DEVXPERT CREATE backend 105\nPlan"),

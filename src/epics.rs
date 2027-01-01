@@ -37,6 +37,9 @@ pub fn group(mut work: Vec<Task>, focus: Option<u32>) -> (u32, Vec<Task>) {
 
 pub fn refresh(tasks: &mut [Task], root: u32) {
     let children: Vec<_> = tasks.iter().filter(|t| t.parent == Some(root)).collect();
+    if children.is_empty() {
+        return;
+    }
     let progress = children
         .iter()
         .map(|t| usize::from(t.progress))
@@ -51,19 +54,46 @@ pub fn refresh(tasks: &mut [Task], root: u32) {
                 .map(|reason| format!("#{} · {reason}", t.id))
         })
         .collect();
+    let all_done = children.iter().all(|task| task.status == Done);
     let status = if !blockers.is_empty() {
         Blocked
-    } else if progress == 100 {
+    } else if all_done {
         Done
     } else if progress > 0 || children.iter().any(|t| t.status == InProgress) {
         InProgress
     } else {
         Backlog
     };
+    let finished = children.iter().filter(|task| task.status == Done).count();
+    let mut output = vec![format!(
+        "{} · {finished}/{} subtareas terminadas.",
+        if status == Done {
+            "✅ Resultado de la épica"
+        } else {
+            "Estado de la épica"
+        },
+        children.len()
+    )];
+    for child in &children {
+        let result = if child.output.trim().is_empty() {
+            "Sin informe registrado."
+        } else {
+            child.output.trim()
+        };
+        output.push(format!(
+            "#{} · {} · {} ({}%)\n{}",
+            child.id,
+            child.display_title(),
+            child.status.label(),
+            child.progress,
+            result
+        ));
+    }
     if let Some(parent) = tasks.iter_mut().find(|t| t.id == root) {
         parent.progress = progress;
         parent.status = status;
         parent.blocked_reason = (!blockers.is_empty()).then(|| blockers.join("\n"));
+        parent.output = output.join("\n\n");
     }
 }
 
@@ -144,7 +174,14 @@ mod tests {
         assert_eq!(tasks[1].parent, Some(105));
         assert!(!move_task(&mut tasks, &[], 0, Some(106)));
         assert!(!move_task(&mut tasks, &[], 1, Some(107)));
+        tasks[1].progress = 100;
+        tasks[2].progress = 100;
+        refresh(&mut tasks, id);
+        assert_eq!(tasks[0].status, InProgress);
+        tasks[1].progress = 0;
+        tasks[2].progress = 0;
         tasks[1].change(Done, "");
+        tasks[1].output = "Scaffolding and cargo test passed.".into();
         refresh(&mut tasks, id);
         assert_eq!((tasks[0].status, tasks[0].progress), (InProgress, 50));
         tasks[2].change(Blocked, "Revisión pendiente");
@@ -153,9 +190,14 @@ mod tests {
         assert!(tasks[0].blocked_reason.as_ref().unwrap().contains("#107"));
         tasks[2].change(InProgress, "Resuelto");
         tasks[2].change(Done, "");
+        tasks[2].output = "Clippy and smoke test passed.".into();
         refresh(&mut tasks, id);
         assert_eq!((tasks[0].status, tasks[0].progress), (Done, 100));
         assert!(tasks[0].blocked_reason.is_none());
+        assert!(tasks[0]
+            .output
+            .contains("Scaffolding and cargo test passed."));
+        assert!(tasks[0].output.contains("Clippy and smoke test passed."));
         assert!(move_task(&mut tasks, &[], 2, None));
         assert!(move_task(&mut tasks, &[], 1, Some(107)));
         assert_eq!(tasks[1].parent, Some(107));
