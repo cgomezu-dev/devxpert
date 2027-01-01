@@ -36,6 +36,7 @@ struct ChatMessage {
     author: &'static str,
     text: String,
     is_user: bool,
+    recovery_card: bool,
 }
 
 struct Activity {
@@ -76,6 +77,7 @@ pub struct AgentTeamApp {
     next_task_id: u32,
     note: String,
     recovery: Option<(u32, RecoveryChoice)>,
+    recovery_instruction: String,
 }
 
 impl AgentTeamApp {
@@ -239,7 +241,7 @@ impl AgentTeamApp {
             selected_task: 0,context:None,epic:None,
             selected_agent: None,
             active_view: "Overview",
-            next_task_id: 105,note:String::new(),recovery:None,
+            next_task_id: 105,note:String::new(),recovery:None,recovery_instruction:String::new(),
         }
     }
 
@@ -406,38 +408,76 @@ impl AgentTeamApp {
         let Some(id) = self.running.take() else {
             return;
         };
+        let outcome = match result {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                self.task_report(
+                    id,
+                    "Team Lead",
+                    format!(
+                        "La ejecución de Codex para #{id} no pudo completar esta llamada: {error}. Esto es un error de ejecución, no un bloqueo confirmado del trabajo; la tarea conserva su estado. Recomendado: revisar la sesión o conexión de Codex y volver a ejecutar #{id}."
+                    ),
+                );
+                return;
+            }
+        };
         let Some(task) = self.tasks.iter_mut().find(|t| t.id == id) else {
             return;
         };
         let role = task.agent;
         let parent = task.parent;
-        let outcome = result.unwrap_or_else(|e| crate::execution::Outcome {
-            report: e.clone(),
-            review: None,
-            blocker: Some(e),
-        });
-        task.output = outcome.report.clone();
+        let blocked = outcome.blocker.is_some();
+        let report = if blocked {
+            outcome.report.clone()
+        } else {
+            format!("✅ {}", outcome.report)
+        };
+        task.output = report.clone();
         if let Some(review) = &outcome.review {
-            task.output.push_str(&format!("\nQA: {review}"))
+            task.output.push_str(&format!(
+                "\nQA: {}{review}",
+                if blocked { "" } else { "✅ " }
+            ))
         }
         let final_message = if let Some(reason) = outcome.blocker {
             task.change(TaskStatus::Blocked, &reason);
-            format!("#{id} bloqueada · {reason}")
+            format!(
+                "#{id} bloqueada · {reason}\nPropuesta: el especialista responsable debe resolver esta causa y registrar evidencia concreta; después QA vuelve a verificarla. Si falta una decisión externa, te presentaré la pregunta exacta."
+            )
         } else {
+            if task.status == TaskStatus::Blocked {
+                task.change(
+                    TaskStatus::InProgress,
+                    "QA volvió a verificar la tarea y autorizó continuar",
+                );
+            }
             task.change(TaskStatus::Done, "");
-            format!("#{id} terminada y aprobada por QA.")
+            format!("✅ #{id} terminada y aprobada por QA.")
         };
         if let Some(root) = parent {
             crate::epics::refresh(&mut self.tasks, root)
         }
         self.persist();
-        self.task_report(id, role.name(), format!("#{id} · {}", outcome.report));
+        self.task_report(id, role.name(), format!("#{id} · {report}"));
         if let Some(review) = outcome.review {
             self.last_seen.retain(|(r, _)| *r != Role::Qa);
             self.last_seen.push((Role::Qa, std::time::Instant::now()));
-            self.task_report(id, Role::Qa.name(), review)
+            self.task_report(
+                id,
+                Role::Qa.name(),
+                if blocked {
+                    review
+                } else {
+                    format!("✅ {review}")
+                },
+            )
         }
         self.task_report(id, "Team Lead", final_message);
+        if blocked {
+            if let Some(message) = self.chat.last_mut() {
+                message.recovery_card = true;
+            }
+        }
     }
 
     fn send_message(&mut self) {
@@ -461,14 +501,13 @@ impl AgentTeamApp {
             author: "You",
             text: text.clone(),
             is_user: true,
+            recovery_card: false,
         });
         self.input.clear();
-        if self.codex {
-            self.dispatch(text, None);
-            return;
-        }
-        if let Some(id) = task_id {
-            text = format!("#{id}");
+        if !self.codex {
+            if let Some(id) = task_id {
+                text = format!("#{id}");
+            }
         }
         let command = crate::followup::normalized(&text);
         if command == "nueva epica" || command == "salir de la epica" {
@@ -562,6 +601,51 @@ impl AgentTeamApp {
         }
         if let Some(action) = crate::tasks::action(&text) {
             self.manage(action);
+            return;
+        }
+        if let Some(id) = (!self.codex && reply_to.is_none())
+            .then(|| crate::followup::requested_task_id(&text))
+            .flatten()
+        {
+            if crate::followup::is_lookup_query(&text) {
+                let reference = format!("#{id}");
+                if let Ok(Some(task)) = crate::followup::lookup(&reference, &self.tasks, None) {
+                    if task.task_id.is_some() {
+                        self.answer_task(Some(id), task.message);
+                        return;
+                    }
+                }
+                if let Ok(Some(task)) = crate::followup::lookup(&reference, &self.archived, None) {
+                    if task.task_id.is_some() {
+                        self.answer_task(Some(id), format!("Archivada · {}", task.message));
+                        return;
+                    }
+                }
+
+                let available = self
+                    .tasks
+                    .iter()
+                    .map(|task| format!("#{}", task.id))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let next_id = if id == self.next_task_id {
+                    format!(" #{id} es el próximo ID disponible y todavía no se ha creado.")
+                } else {
+                    String::new()
+                };
+                self.answer_task(
+                    None,
+                    format!(
+                        "Revisé el backlog activo y el archivo. No existe la tarea #{id}, así que no tiene responsable, progreso ni bloqueos registrados. El tablero cargado contiene {} tareas ({available}) y {} archivadas.{next_id}",
+                        self.tasks.len(),
+                        self.archived.len(),
+                    ),
+                );
+                return;
+            }
+        }
+        if self.codex {
+            self.dispatch(text, None);
             return;
         }
         let recent = self.recent_activity();
@@ -706,6 +790,9 @@ impl AgentTeamApp {
             .and_then(|i| self.chat[i].task_id)
     }
     fn unblock_and_execute(&mut self, id: u32) {
+        self.unblock_with_instruction(id, "Reintenta la tarea existente. Ejecuta las verificaciones pertinentes y reporta sus resultados reales.");
+    }
+    fn unblock_with_instruction(&mut self, id: u32, instruction: &str) {
         let Some(i) = self.tasks.iter().position(|t| t.id == id) else {
             self.report("Team Lead", "Tarea no encontrada.".into());
             return;
@@ -721,7 +808,7 @@ impl AgentTeamApp {
             crate::epics::refresh(&mut self.tasks, root)
         }
         self.persist();
-        self.start_execution(id,"Reintenta la tarea existente. Informa las verificaciones realizadas y sus resultados reales.");
+        self.start_execution(id, instruction);
     }
     fn run_qa_check(&mut self, id: u32) {
         let Some(task) = self.tasks.iter().find(|t| t.id == id).cloned() else {
@@ -879,6 +966,7 @@ impl AgentTeamApp {
             }
             Ok(orchestration::Response::Work(tasks)) => tasks,
             Ok(orchestration::Response::Status(answer)) => {
+                let recovery_card = answer.resolution;
                 let linked = answer.task_id.or(thread);
                 if let Some(id) = linked {
                     self.link_request(id)
@@ -910,6 +998,7 @@ impl AgentTeamApp {
                     author: answer.author.name(),
                     text: message,
                     is_user: false,
+                    recovery_card,
                     ..Default::default()
                 });
                 return;
@@ -989,6 +1078,20 @@ impl AgentTeamApp {
         self.report(author, text);
         self.chat.last_mut().unwrap().task_id = Some(id);
     }
+    fn answer_task(&mut self, task_id: Option<u32>, text: String) {
+        self.context = task_id;
+        if let Some(index) = task_id.and_then(|id| self.tasks.iter().position(|task| task.id == id))
+        {
+            self.selected_task = index;
+        }
+        self.chat.push(ChatMessage {
+            task_id,
+            author: "Team Lead",
+            text,
+            is_user: false,
+            ..Default::default()
+        });
+    }
     fn report(&mut self, author: &'static str, text: String) {
         self.activity.insert(
             0,
@@ -1016,7 +1119,7 @@ impl AgentTeamApp {
         }
         let task = &mut self.tasks[self.selected_task];
         if task.change(status, &self.note) {
-            let action = format!("#{} · {} {}", task.id, status.label(), self.note.trim());
+            let action = format!("#{} · {} {}", task.id, status.ui_label(), self.note.trim());
             if let Some(root) = task.parent {
                 crate::epics::refresh(&mut self.tasks, root)
             }
@@ -1045,7 +1148,11 @@ impl AgentTeamApp {
             .rounding(egui::Rounding::same(5.0))
             .inner_margin(egui::Margin::symmetric(7.0, 3.0))
             .show(ui, |ui| {
-                ui.label(RichText::new(status.label()).color(status.color()).small());
+                ui.label(
+                    RichText::new(status.ui_label())
+                        .color(status.color())
+                        .small(),
+                );
             });
     }
 
@@ -1514,7 +1621,7 @@ impl AgentTeamApp {
                             "#{} · {}\n{} · {}%",
                             child.id,
                             title,
-                            child.status.label(),
+                            child.status.ui_label(),
                             child.progress
                         );
                         if ui
@@ -1583,7 +1690,7 @@ impl AgentTeamApp {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("•").color(status.color()));
                         ui.label(
-                            RichText::new(status.label())
+                            RichText::new(status.ui_label())
                                 .color(Color32::from_rgb(190, 199, 214))
                                 .strong(),
                         );
@@ -1810,7 +1917,7 @@ impl AgentTeamApp {
                         ui.strong("Cómo seguimos");
                         ui.label(RichText::new("El equipo puede comprobar el proyecto y continuar sin una decisión tuya.").small().color(Color32::from_rgb(170,180,198)));
                         let enabled=self.pending.is_none()&&!self.read_only&&self.codex;
-                        if ui.add_enabled(enabled,egui::Button::new("QA · Ejecutar verificaciones")).clicked(){
+                        if ui.add_enabled(enabled,egui::Button::new("Recomendada · QA · Ejecutar verificaciones")).clicked(){
                             self.recovery=Some((task.id,RecoveryChoice::RerunQa));
                             self.run_qa_check(task.id);
                         }
@@ -1830,7 +1937,7 @@ impl AgentTeamApp {
             } else {
                 ui.horizontal_wrapped(|ui| {
                     for status in [Backlog, InProgress, Done] {
-                        if status != current && ui.button(status.label()).clicked() {
+                        if status != current && ui.button(status.ui_label()).clicked() {
                             self.note.clear();
                             self.change(status)
                         }
@@ -1887,10 +1994,12 @@ impl AgentTeamApp {
                 Ok((runtime, result)) => {
                     if let Some(reason) = runtime.startup_error() {
                         self.tmux = false;
-                        self.report(
-                            "Team Lead",
-                            format!("{reason}. Sin tmux para las siguientes solicitudes."),
-                        );
+                        if !matches!(&result, Ok(orchestration::Response::Executed(_))) {
+                            self.report(
+                                "Team Lead",
+                                format!("{reason}. Sin tmux para las siguientes solicitudes."),
+                            );
+                        }
                     } else {
                         self.runtime = runtime;
                     }
@@ -1898,8 +2007,14 @@ impl AgentTeamApp {
                 }
                 Err(_) => {
                     self.tmux = false;
-                    self.finish_execution(Err("El agente terminó inesperadamente.".into()));
-                    self.report("Team Lead", "La sesión falló. Se desconectó tmux.".into())
+                    if self.running.is_some() {
+                        self.finish_execution(Err("El agente terminó inesperadamente.".into()));
+                    } else {
+                        self.report(
+                            "Team Lead",
+                            "El agente terminó inesperadamente. Recomendado: revisar la sesión y volver a enviar la solicitud.".into(),
+                        )
+                    }
                 }
             }
         }
@@ -1980,6 +2095,64 @@ impl AgentTeamApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blocked_execution_adds_chat_recovery_card_and_qa_can_finish_task() {
+        let mut app = AgentTeamApp::demo();
+        app.read_only = true;
+        app.running = Some(102);
+        app.finish_execution(Ok(crate::execution::Outcome {
+            report: "Checks completed locally.".into(),
+            review: Some("Approved by QA.".into()),
+            blocker: Some("Missing independent evidence.".into()),
+        }));
+        assert_eq!(app.tasks[1].status, TaskStatus::Blocked);
+        assert!(app.chat.last().unwrap().recovery_card);
+        assert_eq!(app.chat.last().unwrap().task_id, Some(102));
+
+        app.running = Some(102);
+        app.finish_execution(Ok(crate::execution::Outcome {
+            report: "Checks completed locally.".into(),
+            review: Some("Approved by QA.".into()),
+            blocker: None,
+        }));
+        assert_eq!(app.tasks[1].status, TaskStatus::Done);
+        assert!(app.chat.last().unwrap().text.contains("✅"));
+        assert!(app.tasks[1].output.contains("✅"));
+        assert!(!app.chat.last().unwrap().recovery_card);
+    }
+
+    #[test]
+    fn codex_runtime_error_does_not_mark_task_as_blocked() {
+        let mut app = AgentTeamApp::demo();
+        app.read_only = true;
+        let initial = app.tasks[0].status;
+        app.running = Some(101);
+        app.finish_execution(Err("Codex CLI disconnected".into()));
+
+        assert_eq!(app.tasks[0].status, initial);
+        let message = app.chat.last().unwrap();
+        assert_eq!(message.task_id, Some(101));
+        assert!(message.text.contains("no un bloqueo confirmado"));
+        assert!(!message.recovery_card);
+    }
+
+    #[test]
+    fn lead_blocker_feedback_gets_actionable_chat_card() {
+        let mut app = AgentTeamApp::demo();
+        app.receive(Ok(orchestration::Response::Status(
+            crate::followup::Feedback {
+                author: Role::Lead,
+                task_id: Some(101),
+                message: "La tarea espera a que Backend documente las dependencias. Propuesta: terminar el borrador y luego QA revisa.".into(),
+                resolution: true,
+            },
+        )));
+        let message = app.chat.last().unwrap();
+        assert_eq!(message.task_id, Some(101));
+        assert!(message.recovery_card);
+    }
+
     #[test]
     fn ai_routes_existing_work_without_creating_tasks() {
         struct Probe;
@@ -2193,7 +2366,7 @@ mod tests {
         let before = app.tasks.clone();
         for (query, expected) in [
             ("@infra estado de la tarea #102", "Needs target cloud"),
-            ("@backend ¿cómo va #102?", "No encontré"),
+            ("@backend ¿cómo va #102?", "35%"),
             ("@backend como vas con la facturacion", "No encontré"),
             ("¿cómo vamos?", "¿Cuál quieres consultar?"),
             ("#101", "62%"),
@@ -2260,7 +2433,15 @@ mod tests {
         app.send_message();
         assert!(app.pending.is_none());
         assert!(app.chat.last().unwrap().text.contains("62%"));
-        assert_eq!(app.models, [crate::codex::Model::Luna; 4]);
+        assert_eq!(
+            app.models,
+            [
+                crate::codex::Model::Luna,
+                crate::codex::Model::Sol,
+                crate::codex::Model::Luna,
+                crate::codex::Model::Luna
+            ]
+        );
     }
     #[test]
     fn manager_gets_live_board_without_codex_or_changes() {
@@ -2269,6 +2450,12 @@ mod tests {
         app.codex = false;
         app.archived.push(app.tasks.pop().unwrap());
         let before = app.tasks.clone();
+        assert_eq!(
+            crate::followup::lookup("#104", &app.archived, None)
+                .unwrap()
+                .and_then(|feedback| feedback.task_id),
+            Some(104)
+        );
         for (question, must, absent) in [
             ("que tareas hay en el backlog", "#101", "#104"),
             (
@@ -2280,6 +2467,7 @@ mod tests {
             ("qué tareas tiene backend", "#101", "#103"),
             ("quién está trabajando", "62%", "#102"),
             ("qué tareas están bloqueadas", "#102", "#101"),
+            ("qué épicas hay creadas?", "3 épicas", "No hay tareas"),
             ("muéstrame las tareas archivadas", "#104", "#103"),
             ("#104", "Archivada", "No encontré"),
             ("cómo va el equipo", "QA & Security", "#104"),
@@ -2298,6 +2486,20 @@ mod tests {
         }
         assert_eq!(app.tasks, before);
         assert_eq!(app.next_task_id, 105);
+
+        app.input = "En que vamos con la tarea 105".into();
+        app.send_message();
+        let missing = &app.chat.last().unwrap().text;
+        assert!(missing.contains("No existe la tarea #105"), "{missing}");
+        assert!(missing.contains("próximo ID disponible"), "{missing}");
+        assert!(missing.contains("#101, #102, #103"), "{missing}");
+
+        app.input = "como va la tarea 104".into();
+        app.send_message();
+        let archived = &app.chat.last().unwrap().text;
+        assert!(archived.contains("Archivada"), "{archived}");
+        assert!(archived.contains("#104"), "{archived}");
+
         app.selected_task = 1;
         app.note = "Approved".into();
         app.change(TaskStatus::InProgress);
@@ -2330,6 +2532,9 @@ mod tests {
                     "Backend Expert",
                     "Drafted three bounded contexts",
                     "priorizar",
+                    "Próximo ID disponible: #105",
+                    "4 épicas raíz (parent=None)",
+                    "ÉPICA #101",
                 ] {
                     assert!(request.contains(fragment), "{fragment}");
                 }

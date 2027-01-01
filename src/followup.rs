@@ -9,6 +9,7 @@ pub struct Feedback {
     pub author: Role,
     pub message: String,
     pub task_id: Option<u32>,
+    pub resolution: bool,
 }
 pub(crate) fn normalized(text: &str) -> String {
     text.split_whitespace()
@@ -46,6 +47,7 @@ fn progress_question(s: &str) -> bool {
         "como esta",
         "en que vas",
         "en que va",
+        "en que vamos",
         "en que andas",
         "en que estas",
         "por donde vas",
@@ -83,6 +85,13 @@ fn is_lookup(text: &str, s: &str) -> bool {
             | "create"
             | "build"
             | "implement"
+            | "ejecuta"
+            | "ejecutar"
+            | "haz"
+            | "hacer"
+            | "reanuda"
+            | "reanudar"
+            | "run"
     ) {
         return false;
     }
@@ -113,6 +122,10 @@ fn is_lookup(text: &str, s: &str) -> bool {
                 .nth(1)
                 .is_some_and(|w| w.parse::<u32>().is_ok())
 }
+
+pub fn is_lookup_query(text: &str) -> bool {
+    is_lookup(text, &normalized(text))
+}
 // Keep the subject of the question, ignoring conversational filler.
 fn topic(query: &str) -> Vec<&str> {
     const FILLER:&str="a en que como va vas vamos van esta estas estamos estan haciendo haces andas por donde cual con de el la lo los las del un una al y es se te tu tus mi me su sobre para dame dime puedes decir decirme cuentame hay ya tal paso falta cuanto sigue llevas llevamos avanza creacion nuevo nueva tarea tareas este esa ese actual seleccionada trabajo terminaste finalizaste acabaste quedo lista listo terminada bloqueada bloqueado estado avance avances progreso seguimiento status progress feedback novedades actualizacion bloqueos the of is how what are task going on you trabajando tienes tenido has hecho si va favor informe reporte algun alguna hola sigue";
@@ -120,6 +133,29 @@ fn topic(query: &str) -> Vec<&str> {
         .split_whitespace()
         .filter(|w| !FILLER.split_whitespace().any(|stop| stop == *w))
         .collect()
+}
+
+/// Extract an explicit task number from common chat references such as `#105`,
+/// `tarea 105`, or `estado 105`.
+pub fn requested_task_id(text: &str) -> Option<u32> {
+    let query = normalized(text);
+    let words: Vec<_> = query.split_whitespace().collect();
+    text.split_once('#')
+        .and_then(|(_, tail)| {
+            tail.trim_start()
+                .split(|c: char| !c.is_ascii_digit())
+                .next()?
+                .parse::<u32>()
+                .ok()
+        })
+        .or_else(|| query.parse().ok())
+        .or_else(|| {
+            words.windows(2).find_map(|w| {
+                matches!(w[0], "tarea" | "task" | "estado" | "status" | "la")
+                    .then(|| w[1].parse().ok())
+                    .flatten()
+            })
+        })
 }
 
 pub fn lookup(
@@ -141,26 +177,11 @@ pub fn lookup(
             author,
             message,
             task_id,
+            resolution: false,
         }))
     };
     let words: Vec<_> = query.split_whitespace().collect();
-    let number = text
-        .split_once('#')
-        .and_then(|(_, tail)| {
-            tail.trim_start()
-                .split(|c: char| !c.is_ascii_digit())
-                .next()?
-                .parse::<u32>()
-                .ok()
-        })
-        .or_else(|| query.parse().ok())
-        .or_else(|| {
-            words.windows(2).find_map(|w| {
-                matches!(w[0], "tarea" | "task" | "estado" | "status" | "la")
-                    .then(|| w[1].parse().ok())
-                    .flatten()
-            })
-        });
+    let number = requested_task_id(text);
     let keys = topic(&query);
     let mut found = vec![];
     for t in tasks {
@@ -271,6 +292,7 @@ mod tests {
             "#105",
             "@qa ya terminaste",
             "@backend dime si terminaste la tarea",
+            "En que vamos con la tarea 105",
         ] {
             assert!(lookup(q, &[], None).unwrap().is_some(), "{q}");
         }
@@ -279,6 +301,7 @@ mod tests {
             "@infra configura Docker",
             "@qa revisa los permisos",
             "Vamos a iniciar un proyecto para volvernos expertos en rust",
+            "Ejecuta la tarea #105",
         ] {
             assert!(lookup(request, &[], None).unwrap().is_none(), "{request}");
         }

@@ -16,6 +16,15 @@ impl TaskStatus {
             Self::Done => "Done",
         }
     }
+
+    /// User-facing label for a completed item. Keep `label` plain for storage
+    /// and prompt protocols; use this in the UI where success should stand out.
+    pub fn ui_label(self) -> &'static str {
+        match self {
+            Self::Done => "✅ Done",
+            _ => self.label(),
+        }
+    }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Task {

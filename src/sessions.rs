@@ -248,15 +248,12 @@ impl Sessions {
             }
         };
         let stream = &mut self.channels[index].1;
-        let timeout = if matches!(op, "codex" | "execute" | "review") {
-            crate::codex::LIMIT + Duration::from_secs(10)
-        } else {
-            TIMEOUT
-        };
+        let timeout = (!matches!(op, "codex" | "execute" | "review")).then_some(TIMEOUT);
         let mut reply = String::new();
         let result = stream
             .get_ref()
-            .set_read_timeout(Some(timeout))
+            .set_read_timeout(timeout)
+            .and_then(|_| stream.get_ref().set_write_timeout(timeout))
             .and_then(|_| writeln!(stream.get_mut(), "{op} {}", text.replace(['\r', '\n'], " ")))
             .and_then(|_| stream.read_line(&mut reply));
         let failure = match result {
